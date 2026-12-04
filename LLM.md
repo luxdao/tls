@@ -1,7 +1,7 @@
 # Hanzo Tls
 
 ## Overview
-Go module: github.com/luxfi/tls
+Go module: lux.network/tls
 
 ## Tech Stack
 - **Language**: Go
