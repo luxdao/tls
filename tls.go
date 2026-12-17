@@ -5,7 +5,9 @@ package tls
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/hkdf"
 	"crypto/rand"
@@ -225,6 +227,73 @@ func NewCertAndKeyBytes() ([]byte, []byte, error) {
 	}
 
 	privBytes, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, nil, fmt.Errorf("couldn't marshal private key: %w", err)
+	}
+
+	var keyBuff bytes.Buffer
+	if err := pem.Encode(&keyBuff, &pem.Block{Type: "PRIVATE KEY", Bytes: privBytes}); err != nil {
+		return nil, nil, fmt.Errorf("couldn't write private key: %w", err)
+	}
+	return certBuff.Bytes(), keyBuff.Bytes(), nil
+}
+
+// NewEd25519CertAndKeyBytes generates a non-P256 Ed25519 self-signed certificate
+// and PKCS#8 private key in PEM format.
+func NewEd25519CertAndKeyBytes() ([]byte, []byte, error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("couldn't generate ed25519 key: %w", err)
+	}
+	return createSelfSignedCertAndKeyBytes(pub, priv)
+}
+
+// NewEd25519TLSCert generates and loads a non-P256 Ed25519 TLS certificate.
+func NewEd25519TLSCert() (*ctls.Certificate, error) {
+	certBytes, keyBytes, err := NewEd25519CertAndKeyBytes()
+	if err != nil {
+		return nil, err
+	}
+	return LoadTLSCertFromBytes(keyBytes, certBytes)
+}
+
+// NewP384CertAndKeyBytes generates a non-P256 ECDSA P-384 self-signed certificate
+// and PKCS#8 private key in PEM format.
+func NewP384CertAndKeyBytes() ([]byte, []byte, error) {
+	priv, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		return nil, nil, fmt.Errorf("couldn't generate p384 key: %w", err)
+	}
+	return createSelfSignedCertAndKeyBytes(priv.Public(), priv)
+}
+
+// NewP384TLSCert generates and loads a non-P256 ECDSA P-384 TLS certificate.
+func NewP384TLSCert() (*ctls.Certificate, error) {
+	certBytes, keyBytes, err := NewP384CertAndKeyBytes()
+	if err != nil {
+		return nil, err
+	}
+	return LoadTLSCertFromBytes(keyBytes, certBytes)
+}
+
+func createSelfSignedCertAndKeyBytes(pub crypto.PublicKey, priv crypto.Signer) ([]byte, []byte, error) {
+	certTemplate := &x509.Certificate{
+		SerialNumber:          big.NewInt(0),
+		NotBefore:             time.Date(2000, time.January, 0, 0, 0, 0, 0, time.UTC),
+		NotAfter:              time.Now().AddDate(100, 0, 0),
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+	certBytes, err := x509.CreateCertificate(rand.Reader, certTemplate, certTemplate, pub, priv)
+	if err != nil {
+		return nil, nil, fmt.Errorf("couldn't create certificate: %w", err)
+	}
+	var certBuff bytes.Buffer
+	if err := pem.Encode(&certBuff, &pem.Block{Type: "CERTIFICATE", Bytes: certBytes}); err != nil {
+		return nil, nil, fmt.Errorf("couldn't write cert file: %w", err)
+	}
+
+	privBytes, err := x509.MarshalPKCS8PrivateKey(priv)
 	if err != nil {
 		return nil, nil, fmt.Errorf("couldn't marshal private key: %w", err)
 	}
