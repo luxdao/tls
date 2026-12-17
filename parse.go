@@ -6,6 +6,7 @@ package tls
 import (
 	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rsa"
 	"encoding/asn1"
@@ -107,13 +108,20 @@ func ParseCertificate(bytes []byte) (*Certificate, error) {
 		return nil, ErrMalformedOID
 	}
 
+	var pkParam asn1.ObjectIdentifier
+	if !pkAISeq.Empty() && pkAISeq.PeekASN1Tag(cryptobyte_asn1.OBJECT_IDENTIFIER) {
+		if !pkAISeq.ReadASN1ObjectIdentifier(&pkParam) {
+			return nil, ErrMalformedOID
+		}
+	}
+
 	// Note: Unlike the x509 package, we require parsing the public key.
 
 	var spk asn1.BitString
 	if !input.ReadASN1BitString(&spk) {
 		return nil, ErrMalformedSubjectPublicKey
 	}
-	publicKey, err := parsePublicKey(pkAI, spk)
+	publicKey, err := parsePublicKey(pkAI, pkParam, spk)
 	return &Certificate{
 		Raw:       bytes,
 		PublicKey: publicKey,
@@ -121,7 +129,7 @@ func ParseCertificate(bytes []byte) (*Certificate, error) {
 }
 
 // Ref: https://github.com/golang/go/blob/go1.19.12/src/crypto/x509/parser.go#L215-L306
-func parsePublicKey(oid asn1.ObjectIdentifier, publicKey asn1.BitString) (crypto.PublicKey, error) {
+func parsePublicKey(oid, paramOID asn1.ObjectIdentifier, publicKey asn1.BitString) (crypto.PublicKey, error) {
 	der := cryptobyte.String(publicKey.RightAlign())
 	switch {
 	case oid.Equal(oidPublicKeyRSA):
@@ -141,7 +149,17 @@ func parsePublicKey(oid asn1.ObjectIdentifier, publicKey asn1.BitString) (crypto
 		}
 		return pub, nil
 	case oid.Equal(oidPublicKeyECDSA):
-		namedCurve := elliptic.P256()
+		var namedCurve elliptic.Curve
+		switch {
+		case len(paramOID) == 0 || paramOID.Equal(oidNamedCurveP256):
+			namedCurve = elliptic.P256()
+		case paramOID.Equal(oidNamedCurveP384):
+			namedCurve = elliptic.P384()
+		case paramOID.Equal(oidNamedCurveP521):
+			namedCurve = elliptic.P521()
+		default:
+			return nil, ErrUnknownPublicKeyAlgorithm
+		}
 		x, y := elliptic.Unmarshal(namedCurve, der)
 		if x == nil {
 			return nil, ErrFailedUnmarshallingEllipticCurvePoint
@@ -151,6 +169,11 @@ func parsePublicKey(oid asn1.ObjectIdentifier, publicKey asn1.BitString) (crypto
 			X:     x,
 			Y:     y,
 		}, nil
+	case oid.Equal(oidPublicKeyEd25519):
+		if len(der) != ed25519.PublicKeySize {
+			return nil, ErrMalformedSubjectPublicKey
+		}
+		return ed25519.PublicKey(append([]byte(nil), der...)), nil
 	default:
 		return nil, ErrUnknownPublicKeyAlgorithm
 	}
